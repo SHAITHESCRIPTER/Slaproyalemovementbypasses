@@ -38,14 +38,11 @@ if getgenv().SVC then
 end
 
 local S = {
-    slapAura=true, slapRange=22, slapMode="Rage",
     antiKick=true, antiVote=true,
     bombBus=false, collecting=false,
-    fling=false, flingMode="Angular", flingPower=90, flingRate=0.1, onlyOnBus=true,
-    speed={on=false, value=60, mode="Velocity"},
-    fly={on=false, speed=45, mode="CFrame"},
-    autoSlap=true, autoSlapRange=11, autoWin=false, hitbox=8, hitboxOn=false,
-    itemESP=true, statsESP=false, crateAura=false, fastCrate=false,
+    speed={on=true, value=30, mode="Velocity"},
+    fly={on=false, speed=45, mode="align"},
+    itemESP=true, statsESP=true, crateAura=false, fastCrate=false,
     autoHeal=true, healAt=45, antiHazard=false, antiVoid=false,
 }
 getgenv().SVC = S
@@ -91,71 +88,6 @@ local function activateTool()
     if t then pcall(function() t:Activate() end) end
 end
 
--- ---------- pickup finder ----------
-local function gather(isMatch)
-    local out = {}
-    for _, v in next, workspace:GetDescendants() do
-        if v:IsA("Tool") then
-            local h = v:FindFirstChild("Handle") or v:FindFirstChildWhichIsA("BasePart")
-            if h and isMatch(string.lower(v.Name)) then
-                table.insert(out, {part = h})
-            end
-        elseif v:IsA("ProximityPrompt") then
-            local chain, p = "", v
-            for _ = 1, 4 do p = p.Parent; if not p then break end; chain = chain.." "..p.Name end
-            local part = promptPart(v)
-            if part and isMatch(string.lower(chain)) then
-                table.insert(out, {part = part, prompt = v})
-            end
-        elseif v:IsA("ClickDetector") then
-            local p = v.Parent
-            while p and not p:IsA("BasePart") do p = p.Parent end
-            if p and isMatch(string.lower(p.Name)) then
-                table.insert(out, {part = p, click = v})
-            end
-        elseif v:IsA("BasePart") and isMatch(string.lower(v.Name)) then
-            if not v.Anchored or not v.CanCollide then
-                table.insert(out, {part = v})
-            end
-        end
-    end
-    return out
-end
-
-local function visit(e)
-    local _, root = char()
-    if not e.part or not root then return end
-    pcall(function() root.CFrame = e.part.CFrame + Vector3.new(0, 2.5, 0) end)
-    task.wait(0.12)
-    if e.prompt then firePrompt(e.prompt) end
-    if e.click then pcall(function() fireclickdetector(e.click) end) end
-    if firetouchinterest then
-        pcall(function()
-            firetouchinterest(e.part, root, 0)
-            task.wait(0.03)
-            firetouchinterest(e.part, root, 1)
-        end)
-    end
-    task.wait(0.08)
-end
-
-function collect(isMatch, label)
-    if S.collecting then return end
-    S.collecting = true
-    local list = gather(isMatch)
-    note(("%s: %d found"):format(label, #list), "search")
-    if #list == 0 then
-        note("0 found — widen the word list at the top of the script", "alert-triangle")
-        S.collecting = false
-        return
-    end
-    for _, e in next, list do
-        if not S.collecting then break end
-        visit(e)
-    end
-    S.collecting = false
-    note(label.." done", "check")
-end
 
 -- ---------- window ----------
 local Window = WindUI:CreateWindow({
@@ -226,235 +158,7 @@ task.spawn(function()
                 end
             end
         end
-    end
-end)
-
--- ---------- combat ----------
-local cTab = Window:Tab({Title="Combat", Icon="swords"})
-local slapRemote
-local function slapEvent()
-    if slapRemote and slapRemote.Parent then return slapRemote end
-    for _, v in next, RS:GetDescendants() do
-        if v:IsA("RemoteEvent") and string.lower(v.Name) == "slap" then slapRemote = v; return v end
-    end
-end
-
-local function nearest(root, range)
-    local best, part, dist
-    for _, p in next, Players:GetPlayers() do
-        if p ~= LP and p.Character then
-            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-            local hum = p.Character:FindFirstChildOfClass("Humanoid")
-            if hrp and hum and hum.Health > 0 then
-                local d = (hrp.Position - root.Position).Magnitude
-                if d <= (range or S.slapRange) and (not dist or d < dist) then best, part, dist = p, hrp, d end
-            end
-        end
-    end
-    return best, part
-end
-
-local function visible(root, part)
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    local ig = {}
-    if LP.Character then table.insert(ig, LP.Character) end
-    if part.Parent then table.insert(ig, part.Parent) end
-    params.FilterDescendantsInstances = ig
-    return workspace:Raycast(root.Position, part.Position - root.Position, params) == nil
-end
-
-local function fireSlap(part)
-    local ev = slapEvent()
-    if ev then pcall(function() ev:FireServer(part) end) end
-end
-
-local function legitSlap(part)
-    local c = LP.Character
-    local t = c and c:FindFirstChildOfClass("Tool")
-    local h = t and t:FindFirstChild("Handle")
-    if not h then return end
-    local orig = h.CFrame
-    h.CFrame = CFrame.new(part.Position)
-    task.wait(0.03); activateTool(); task.wait(0.03)
-    h.CFrame = orig
-end
-
-cTab:Section({Title="Slap Aura"})
-cTab:Toggle({Title="Slap Aura", Value=false, Callback=function(v) S.slapAura = v end})
-cTab:Dropdown({Title="Mode", Values={"Rage","Legit"}, Value="Rage",
-    Callback=function(v) S.slapMode = v end})
-cTab:Slider({Title="Range", Step=1, Value={Min=5, Max=20, Default=20},
-    Callback=function(v) S.slapRange = v end})
-
-task.spawn(function()
-    local last = 0
-    while true do
-        task.wait()
-        if S.slapAura then
-            local _, root = char()
-            if root then
-                local cd = (S.slapMode == "Rage") and 0.85 or 0.5
-                if os.clock() - last >= cd then
-                    local _, part = nearest(root)
-                    if part and visible(root, part) then
-                        last = os.clock()
-                        if S.slapMode == "Rage" then fireSlap(part) else legitSlap(part) end
-                    end
-                end
-            end
-        end
-    end
-end)
-
-cTab:Section({Title="Auto"})
-cTab:Toggle({Title="Auto Slap (realistic)", Desc="Activates your glove when a target is in reach",
-    Value=false, Callback=function(v) S.autoSlap = v end})
-cTab:Slider({Title="Auto Slap Range", Step=1, Value={Min=5, Max=20, Default=11},
-    Callback=function(v) S.autoSlapRange = v end})
-cTab:Toggle({Title="Auto Win", Desc="Chases the nearest player and rage-slaps", Value=false,
-    Callback=function(v) S.autoWin = v end})
-
-task.spawn(function()
-    while true do
-        task.wait(0.2)
-        local _, root = char()
-        if root and S.autoSlap then
-            local _, part = nearest(root, S.autoSlapRange)
-            if part and visible(root, part) then activateTool() end
-        end
-        if root and S.autoWin then
-            local _, part = nearest(root, 999)
-            if part then
-                if (part.Position - root.Position).Magnitude > 9 then
-                    pcall(function() root.CFrame = part.CFrame * CFrame.new(0, 0, 6) end)
-                else
-                    fireSlap(part)
-                end
-            end
-        end
-    end
-end)
-
-cTab:Section({Title="Hitbox"})
-cTab:Toggle({Title="Hitbox Changer", Desc="Equip your glove first", Value=false, Callback=function(v)
-    S.hitboxOn = v
-    local c = LP.Character
-    local t = c and c:FindFirstChildOfClass("Tool")
-    local h = t and t:FindFirstChild("Handle")
-    if not h then return end
-    if v then
-        S.hitboxOrig = h.Size
-        h.Size = Vector3.new(S.hitbox, S.hitbox, S.hitbox)
-    else
-        h.Size = S.hitboxOrig or Vector3.new(1, 1, 1)
-    end
-end})
-cTab:Slider({Title="Hitbox Size", Step=1, Value={Min=2, Max=25, Default=8},
-    Callback=function(v)
-        S.hitbox = v
-        if S.hitboxOn then
-            local c = LP.Character
-            local t = c and c:FindFirstChildOfClass("Tool")
-            local h = t and t:FindFirstChild("Handle")
-            if h then h.Size = Vector3.new(v, v, v) end
-        end
-    end})
-
--- ---------- fling ----------
-local fTab = Window:Tab({Title="Fling", Icon="wind"})
-fTab:Toggle({Title="Fling On Bus", Value=false, Callback=function(v) S.fling = v end})
-fTab:Dropdown({Title="Type", Values={"Angular","Part Spam","Spin Weld","Velocity"}, Value="Angular",
-    Callback=function(v) S.flingMode = v end})
-fTab:Slider({Title="Power", Step=10, Value={Min=40, Max=9999, Default=90},
-    Callback=function(v) S.flingPower = v end})
-fTab:Slider({Title="Rate", Step=0.01, Value={Min=0.03, Max=0.5, Default=0.1},
-    Callback=function(v) S.flingRate = v end})
-fTab:Toggle({Title="Only On Bus", Value=true, Callback=function(v) S.onlyOnBus = v end})
-
-local function targets()
-    local bus, _, myRoot = findBus(), char()
-    local out = {}
-    for _, p in next, Players:GetPlayers() do
-        if p ~= LP and p.Character then
-            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                if S.onlyOnBus and bus then
-                    if (hrp.Position - bus.Position).Magnitude <= 55 then table.insert(out, hrp) end
-                elseif myRoot and (hrp.Position - myRoot.Position).Magnitude <= 45 then
-                    table.insert(out, hrp)
-                end
-            end
-        end
-    end
-    return out
-end
-
-local function flingPart(t)
-    local d = Vector3.new(math.random(-1, 1), 0, math.random(-1, 1))
-    if d.Magnitude < 0.1 then d = Vector3.new(1, 0, 0) end
-    d = d.Unit
-    local p = Instance.new("Part")
-    p.Size = Vector3.new(1.6, 1.6, 1.6)
-    p.Transparency = 0.65
-    p.Color = Color3.fromRGB(126, 205, 148)
-    p.Material = Enum.Material.SmoothPlastic
-    p.CanCollide = true
-    p.CanQuery = false
-    p.Anchored = false
-    p.Massless = false
-    p.CFrame = t.CFrame * CFrame.new(-d * 2.5 + Vector3.new(0, 1, 0))
-    p.AssemblyLinearVelocity = d * S.flingPower + Vector3.new(0, S.flingPower * 0.25, 0)
-    p.Parent = workspace
-    Debris:AddItem(p, 2)
-    return p
-end
-
-local function weldSpin(t, p)
-    p.Size = Vector3.new(3, 3, 1)
-    p.Massless = true
-    local w = Instance.new("Weld")
-    w.Part0 = t; w.Part1 = p; w.Parent = t
-    task.spawn(function()
-        local a = 0
-        for _ = 1, 25 do
-            if not (p.Parent and t.Parent) then break end
-            a = a + 3.1
-            pcall(function() p.CFrame = t.CFrame * CFrame.Angles(a, a * 1.7, 0) end)
-            task.wait(0.015)
-        end
-        if w then w:Destroy() end
-    end)
-end
-
-task.spawn(function()
-    while true do
-        task.wait(S.flingRate)
-        if S.fling then
-            for _, t in next, targets() do
-                if S.flingMode == "Angular" then
-                    pcall(function()
-                        t.AssemblyAngularVelocity = Vector3.new(
-                            math.random(-1, 1) * S.flingPower * 2,
-                            math.random(-1, 1) * S.flingPower * 2,
-                            math.random(-1, 1) * S.flingPower * 2)
-                    end)
-                elseif S.flingMode == "Velocity" then
-                    pcall(function()
-                        t.AssemblyLinearVelocity = Vector3.new(
-                            math.random(-1, 1) * S.flingPower, S.flingPower,
-                            math.random(-1, 1) * S.flingPower)
-                    end)
-                elseif S.flingMode == "Spin Weld" then
-                    pcall(function() weldSpin(t, flingPart(t)) end)
-                else
-                    pcall(flingPart, t)
-                end
-            end
-        end
-    end
-end)
-
+    
 -- ---------- movement ----------
 local mTab = Window:Tab({Title="Movement", Icon="move"})
 local held = {fwd=0, back=0, left=0, right=0, up=0, down=0}
@@ -575,7 +279,7 @@ mTab:Toggle({Title="Speed", Value=false, Callback=function(v)
 end})
 mTab:Dropdown({Title="Speed Mode", Values={"Velocity","Property"}, Value="Velocity",
     Callback=function(v) S.speed.mode = v; if S.speed.on then applySpeed() end end})
-mTab:Slider({Title="Speed Value", Step=5, Value={Min=20, Max=300, Default=60},
+mTab:Slider({Title="Speed Value", Step=5, Value={Min=20, Max=40, Default=30},
     Callback=function(v) S.speed.value = v; if S.speed.on then applySpeed() end end})
 
 mTab:Section({Title="Fly"})
@@ -720,57 +424,7 @@ task.spawn(function()
     end
 end)
 
--- ---------- loot ----------
-local lTab = Window:Tab({Title="Loot", Icon="package"})
-lTab:Button({Title="Get All Bombs (pre-round)", Callback=function() collect(match(BOMB_WORDS), "bombs") end})
-lTab:Button({Title="Get All Items", Callback=function() collect(match(ITEM_WORDS), "items") end})
-lTab:Button({Title="Item TP (nearest)", Callback=function()
-    local _, root = char()
-    if not root then return end
-    local best, dist
-    for _, e in next, gather(match(ITEM_WORDS)) do
-        local d = (e.part.Position - root.Position).Magnitude
-        if not dist or d < dist then best, dist = e, d end
-    end
-    if best then visit(best) end
-end})
-lTab:Toggle({Title="Bomb Bus", Value=false, Callback=function(v) S.bombBus = v end})
 
-lTab:Section({Title="Crates"})
-lTab:Toggle({Title="Crate Aura", Desc="Opens nearby crates", Value=false,
-    Callback=function(v) S.crateAura = v end})
-lTab:Toggle({Title="Fast Crate", Desc="Rapid-fires crate prompts", Value=false,
-    Callback=function(v) S.fastCrate = v end})
-
-task.spawn(function()
-    while true do
-        task.wait(S.fastCrate and 0.06 or 0.3)
-        if S.bombBus then
-            local _, root, hum = char()
-            local bus, bp = findBus(), LP:FindFirstChild("Backpack")
-            if root and hum and bus then
-                pcall(function() root.CFrame = bus.CFrame * CFrame.new(0,7,0) end)
-                if bp then
-                    for _, t in next, bp:GetChildren() do
-                        if t:IsA("Tool") and (string.lower(t.Name):find("bomb") or string.lower(t.Name):find("grenade")) then
-                            hum:EquipTool(t); task.wait(0.12); activateTool(); task.wait(0.3)
-                        end
-                    end
-                end
-            end
-        end
-        if S.crateAura then
-            local _, root = char()
-            if root then
-                for _, e in next, gather(match(CRATE_WORDS)) do
-                    if e.part and (e.part.Position - root.Position).Magnitude < 40 then
-                        visit(e)
-                    end
-                end
-            end
-        end
-    end
-end)
 
 -- ---------- auto ----------
 local aTab = Window:Tab({Title="Auto", Icon="bot"})
